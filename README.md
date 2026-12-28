@@ -35,13 +35,17 @@ Site http://localhost:3000 adresinde açılır. Başkan hesabının yerel giriş
 | `npm run typecheck` | Tip denetimi |
 | `npm run lint` | Kod denetimi |
 | `npm run build` | Canlı sürüm derlemesi |
-| `npm run db:kur` | Canlı veritabanında tabloları ve başkan hesabını oluşturur |
+| `npm run db:kur` | Canlı veritabanında tabloları oluşturur, boşsa örnek etkinlikleri ekler |
+| `npm run db:baskan` | Canlı veritabanında başkan hesabını açar |
 
 ## Vercel'de yayınlama
 
-1. Repoyu Vercel'de içe aktarın.
-2. Projeye Storage bölümünden bir Neon (PostgreSQL) veritabanı bağlayın; `DATABASE_URL` kendiliğinden eklenir.
-3. `DATABASE_URL`, `ADMIN_EMAIL` ve `ADMIN_PASSWORD` değerleriyle bir kez `npm run db:kur` çalıştırın. Örnek dosyadaki parola canlıda kabul edilmez.
+1. Repoyu Vercel'de içe aktarın ve projeye Neon (PostgreSQL) veritabanı bağlayın; `DATABASE_URL` kendiliğinden eklenir. Yalnızca Production ortamına bağlayın ki denemeler canlı veriyi değiştirmesin.
+2. Klasörü projeye bağlayın: `vercel link`
+3. Tabloları ve örnek etkinlikleri yükleyin: `vercel env run -e production -- npm run db:kur`
+4. Başkan hesabını açın: `vercel env run -e production -- npm run db:baskan`. Komut e-postayı ve parolayı sorar, parola ekranda görünmez.
+
+Şemaya yeni tablo eklendiğinde 3. adım yeniden çalıştırılır; mevcut veriler silinmez.
 
 ## Teknolojiler
 

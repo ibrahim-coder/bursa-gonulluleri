@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { createPgDb, createPgliteDb, installSchema, type Db } from "../src/lib/db-core.ts";
 import * as events from "../src/lib/events.ts";
 import { hashPassword, verifyPassword } from "../src/lib/password.ts";
-import { seed } from "../src/lib/seed.ts";
+import { ensureAdmin, seed } from "../src/lib/seed.ts";
 
 let db: Db;
 const future = new Date(Date.now() + 7 * 24 * 3600 * 1000);
@@ -91,6 +91,22 @@ test("örnek içerik dosyadaki sayılarla gelir ve ikinci kez eklenmez", async (
      LEFT JOIN registrations r ON r.event_id = e.id WHERE e.id IN (1, 2) GROUP BY e.id ORDER BY e.id`,
   );
   assert.deepEqual(rows.map((r) => [r.registered, r.capacity]), [[31, 40], [15, 15]]);
+});
+
+test("başkan hesabı bir kez kurulur ve aynı e-postalı üyeliği güvenle devralır", async () => {
+  const [{ id }] = await db.query<{ id: number }>(
+    "INSERT INTO users (full_name, email, password_hash) VALUES ('Başkası', 'seda@ornek.test', 'eski') RETURNING id",
+  );
+  await db.query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ('x', $1, now() + interval '1 day')", [id]);
+
+  assert.equal(await ensureAdmin(db, { email: "Seda@ornek.test", password: "yeni-parola" }), true);
+  assert.equal(await ensureAdmin(db, { email: "baska@ornek.test", password: "yeni-parola" }), false);
+
+  const users = await db.query<{ role: string; password_hash: string }>("SELECT role, password_hash FROM users");
+  assert.equal(users.length, 1);
+  assert.equal(users[0].role, "baskan");
+  assert.equal(await verifyPassword("yeni-parola", users[0].password_hash), true);
+  assert.equal((await db.query("SELECT 1 FROM sessions")).length, 0);
 });
 
 test("parola özeti doğru parolayı tanır, yanlışı ve geçersiz özeti reddeder", async () => {

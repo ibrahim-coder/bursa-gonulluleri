@@ -44,24 +44,34 @@ const EVENTS = [
   },
 ];
 
-/** Boş veritabanına başkan hesabını ve örnek içeriği ekler; doluysa dokunmaz. */
-export async function seed(db: Db, options: { adminEmail?: string; adminPassword?: string }) {
-  const [{ total }] = await db.query<{ total: number }>("SELECT COUNT(*)::int AS total FROM users");
-  if (total > 0) return false;
+/** Başkan hesabı yoksa oluşturur; varsa dokunmaz. */
+export async function ensureAdmin(db: Db, options: { email: string; password: string }) {
+  const passwordHash = await hashPassword(options.password);
+  return db.transaction(async (query) => {
+    const existing = await query("SELECT 1 FROM users WHERE role = 'baskan'");
+    if (existing.length > 0) return false;
 
-  const { adminEmail, adminPassword } = options;
-  if (!adminEmail || !adminPassword) {
-    throw new Error(
-      "ADMIN_EMAIL ve ADMIN_PASSWORD tanımlı değil. .env.example dosyasını .env.local olarak kopyalayın.",
+    // Bu e-postayla önceden gönüllü üyeliği açıldıysa hesap devralınır: eski parola
+    // ve açık oturumlar geçersiz olur.
+    const [admin] = await query<{ id: number }>(
+      `INSERT INTO users (full_name, email, password_hash, role) VALUES ($1, $2, $3, 'baskan')
+       ON CONFLICT (email) DO UPDATE
+         SET full_name = EXCLUDED.full_name, password_hash = EXCLUDED.password_hash, role = 'baskan'
+       RETURNING id`,
+      ["Seda Hanım", options.email.trim().toLowerCase(), passwordHash],
     );
-  }
-  const passwordHash = await hashPassword(adminPassword);
+    await query("DELETE FROM sessions WHERE user_id = $1", [admin.id]);
+    return true;
+  });
+}
 
-  await db.transaction(async (query) => {
-    await query(
-      "INSERT INTO users (full_name, email, password_hash, role) VALUES ($1, $2, $3, 'baskan')",
-      ["Seda Hanım", adminEmail.trim().toLowerCase(), passwordHash],
+/** Hiç etkinlik ve gönüllü yoksa örnek içeriği ekler; varsa dokunmaz. */
+export function seedSamples(db: Db) {
+  return db.transaction(async (query) => {
+    const [{ total }] = await query<{ total: number }>(
+      "SELECT ((SELECT COUNT(*) FROM events) + (SELECT COUNT(*) FROM users WHERE role = 'gonullu'))::int AS total",
     );
+    if (total > 0) return false;
 
     // Hayali gönüllüler: parola özetleri geçersiz olduğu için bu hesaplarla giriş yapılamaz.
     const volunteerIds: number[] = [];
@@ -87,6 +97,22 @@ export async function seed(db: Db, options: { adminEmail?: string; adminPassword
         ]);
       }
     }
+    return true;
   });
+}
+
+/** Yerel veritabanını ilk açılışta hazırlar; içinde kullanıcı varsa dokunmaz. */
+export async function seed(db: Db, options: { adminEmail?: string; adminPassword?: string }) {
+  const [{ total }] = await db.query<{ total: number }>("SELECT COUNT(*)::int AS total FROM users");
+  if (total > 0) return false;
+
+  const { adminEmail, adminPassword } = options;
+  if (!adminEmail || !adminPassword) {
+    throw new Error(
+      "ADMIN_EMAIL ve ADMIN_PASSWORD tanımlı değil. .env.example dosyasını .env.local olarak kopyalayın.",
+    );
+  }
+  await seedSamples(db);
+  await ensureAdmin(db, { email: adminEmail, password: adminPassword });
   return true;
 }

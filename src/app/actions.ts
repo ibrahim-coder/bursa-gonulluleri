@@ -71,7 +71,7 @@ export async function signOut() {
 }
 
 const REGISTER_ERRORS: Record<Exclude<events.RegisterResult, "ok">, string> = {
-  full: "Son yer az önce doldu. Biri kaydını silerse yer yeniden açılır.",
+  full: "Son yer az önce doldu. Yedek listeye girebilirsin.",
   already: "Bu etkinliğe zaten kayıtlısın.",
   past: "Bu etkinlik başladı, kayıt kapandı.",
   missing: "Bu etkinlik kaldırılmış.",
@@ -95,6 +95,34 @@ export async function leaveEvent(_: FormState, data: FormData): Promise<FormStat
   const removed = await events.cancelRegistration(await getDb(), id, user.id);
   revalidatePath("/", "layout");
   return removed ? {} : { error: "Kaydın silinemedi. Etkinlik başlamış olabilir." };
+}
+
+const WAITLIST_ERRORS: Record<Exclude<events.JoinWaitlistResult, "ok">, string> = {
+  open: "Bu etkinlikte yer açıldı, doğrudan kaydolabilirsin.",
+  registered: REGISTER_ERRORS.already,
+  already: "Zaten yedek listedesin.",
+  past: REGISTER_ERRORS.past,
+  missing: REGISTER_ERRORS.missing,
+};
+
+export async function joinWaitlist(_: FormState, data: FormData): Promise<FormState> {
+  const id = parseId(data.get("event_id"));
+  if (!id) return { error: WAITLIST_ERRORS.missing };
+  const user = await requireUser(`/etkinlik/${id}`);
+  if (user.role === "baskan") return { error: "Başkan hesabıyla yedek listeye girilmez." };
+
+  const result = await events.joinWaitlist(await getDb(), id, user.id);
+  revalidatePath("/", "layout");
+  return result === "ok" ? {} : { error: WAITLIST_ERRORS[result] };
+}
+
+export async function leaveWaitlist(_: FormState, data: FormData): Promise<FormState> {
+  const id = parseId(data.get("event_id"));
+  if (!id) return { error: WAITLIST_ERRORS.missing };
+  const user = await requireUser(`/etkinlik/${id}`);
+  const removed = await events.leaveWaitlist(await getDb(), id, user.id);
+  revalidatePath("/", "layout");
+  return removed ? {} : { error: "Yedek listede değilsin." };
 }
 
 export async function saveEvent(_: FormState, data: FormData): Promise<FormState> {

@@ -1,4 +1,4 @@
-import type { Db } from "./db-core.ts";
+import type { Db, Query } from "./db-core.ts";
 
 export type EventRow = {
   id: number;
@@ -19,6 +19,10 @@ export type EventInput = Pick<
 export type Participant = { id: number; full_name: string; email: string; registered_at: Date };
 
 export type RegisterResult = "ok" | "full" | "already" | "past" | "missing";
+
+export type WaitlistEntry = Pick<Participant, "id" | "full_name" | "email">;
+
+export type JoinWaitlistResult = "ok" | "open" | "registered" | "already" | "past" | "missing";
 
 const EVENT_WITH_COUNT = `
   SELECT e.id, e.title, e.description, e.location, e.starts_at, e.capacity,
@@ -70,11 +74,50 @@ export async function isRegistered(db: Db, eventId: number, userId: number) {
   return rows.length > 0;
 }
 
+/** Kişinin yedek listedeki sırası (1'den başlar); listede değilse 0. */
+export async function getWaitlistPosition(db: Db, eventId: number, userId: number) {
+  const [{ position }] = await db.query<{ position: number }>(
+    `SELECT COUNT(w.id)::int AS position
+     FROM waitlist me JOIN waitlist w ON w.event_id = me.event_id AND w.id <= me.id
+     WHERE me.event_id = $1 AND me.user_id = $2`,
+    [eventId, userId],
+  );
+  return position;
+}
+
+export function listWaitlist(db: Db, eventId: number) {
+  return db.query<WaitlistEntry>(
+    `SELECT u.id, u.full_name, u.email
+     FROM waitlist w JOIN users u ON u.id = w.user_id
+     WHERE w.event_id = $1 ORDER BY w.id`,
+    [eventId],
+  );
+}
+
+/**
+ * Boş yerleri sırayla yedeklerle doldurur. Etkinlik satırı çağıran
+ * transaction içinde FOR UPDATE ile kilitlenmiş olmalıdır.
+ */
+async function promoteFromWaitlist(query: Query, eventId: number, capacity: number) {
+  await query(
+    `WITH promoted AS (
+       DELETE FROM waitlist WHERE id IN (
+         SELECT id FROM waitlist WHERE event_id = $1 ORDER BY id
+         LIMIT GREATEST(0, $2::int - (SELECT COUNT(*) FROM registrations WHERE event_id = $1))
+       ) RETURNING id, event_id, user_id
+     )
+     INSERT INTO registrations (event_id, user_id)
+     SELECT event_id, user_id FROM promoted ORDER BY id`,
+    [eventId, capacity],
+  );
+}
+
 /**
  * Gönüllüyü etkinliğe kaydeder.
  *
  * FOR UPDATE etkinlik satırını kilitler: son yer için aynı anda gelen iki
  * istek sıraya girer, ikincisi COUNT'u ilk kayıt eklendikten sonra görür.
+ * Boş yer varsa önce yedekler yerleşir; yeni gelen onların önüne geçemez.
  */
 export function registerForEvent(db: Db, eventId: number, userId: number): Promise<RegisterResult> {
   return db.transaction(async (query) => {
@@ -84,6 +127,7 @@ export function registerForEvent(db: Db, eventId: number, userId: number): Promi
     );
     if (!event) return "missing";
     if (event.past) return "past";
+    await promoteFromWaitlist(query, eventId, event.capacity);
 
     const [{ registered, mine }] = await query<{ registered: number; mine: number }>(
       `SELECT COUNT(*)::int AS registered,
@@ -99,15 +143,62 @@ export function registerForEvent(db: Db, eventId: number, userId: number): Promi
   });
 }
 
-/** Geçmiş etkinliklerin katılım kaydı değişmez. */
-export async function cancelRegistration(db: Db, eventId: number, userId: number) {
-  const rows = await db.query(
-    `DELETE FROM registrations r USING events e
-     WHERE e.id = r.event_id AND r.event_id = $1 AND r.user_id = $2 AND e.starts_at > now()
-     RETURNING r.id`,
-    [eventId, userId],
-  );
-  return rows.length > 0;
+/** Kaydı siler, açılan yere ilk yedeği yerleştirir. Geçmiş etkinliklerin katılım kaydı değişmez. */
+export function cancelRegistration(db: Db, eventId: number, userId: number): Promise<boolean> {
+  return db.transaction(async (query) => {
+    const [event] = await query<{ capacity: number }>(
+      "SELECT capacity FROM events WHERE id = $1 AND starts_at > now() FOR UPDATE",
+      [eventId],
+    );
+    if (!event) return false;
+
+    const removed = await query(
+      "DELETE FROM registrations WHERE event_id = $1 AND user_id = $2 RETURNING id",
+      [eventId, userId],
+    );
+    if (removed.length === 0) return false;
+
+    await promoteFromWaitlist(query, eventId, event.capacity);
+    return true;
+  });
+}
+
+/** Kontenjan doluysa gönüllüyü yedek listenin sonuna ekler. */
+export function joinWaitlist(db: Db, eventId: number, userId: number): Promise<JoinWaitlistResult> {
+  return db.transaction(async (query) => {
+    const [event] = await query<{ capacity: number; past: boolean }>(
+      "SELECT capacity, starts_at <= now() AS past FROM events WHERE id = $1 FOR UPDATE",
+      [eventId],
+    );
+    if (!event) return "missing";
+    if (event.past) return "past";
+    await promoteFromWaitlist(query, eventId, event.capacity);
+
+    const [{ registered, mine, waiting }] = await query<{ registered: number; mine: number; waiting: number }>(
+      `SELECT COUNT(*)::int AS registered,
+              COUNT(*) FILTER (WHERE user_id = $2)::int AS mine,
+              (SELECT COUNT(*) FROM waitlist WHERE event_id = $1 AND user_id = $2)::int AS waiting
+       FROM registrations WHERE event_id = $1`,
+      [eventId, userId],
+    );
+    if (mine > 0) return "registered";
+    if (waiting > 0) return "already";
+    if (registered < event.capacity) return "open";
+
+    await query("INSERT INTO waitlist (event_id, user_id) VALUES ($1, $2)", [eventId, userId]);
+    return "ok";
+  });
+}
+
+export function leaveWaitlist(db: Db, eventId: number, userId: number): Promise<boolean> {
+  return db.transaction(async (query) => {
+    await query("SELECT id FROM events WHERE id = $1 FOR UPDATE", [eventId]);
+    const removed = await query(
+      "DELETE FROM waitlist WHERE event_id = $1 AND user_id = $2 RETURNING id",
+      [eventId, userId],
+    );
+    return removed.length > 0;
+  });
 }
 
 export async function createEvent(db: Db, input: EventInput) {
@@ -119,7 +210,7 @@ export async function createEvent(db: Db, input: EventInput) {
   return row.id;
 }
 
-/** Kontenjan, mevcut kayıt sayısının altına indirilemez. */
+/** Kontenjan, mevcut kayıt sayısının altına indirilemez; artarsa açılan yerlere yedekler yerleşir. */
 export function updateEvent(
   db: Db,
   id: number,
@@ -140,6 +231,7 @@ export function updateEvent(
        WHERE id = $1`,
       [id, input.title, input.description, input.location, input.starts_at, input.capacity],
     );
+    if (input.starts_at > new Date()) await promoteFromWaitlist(query, id, input.capacity);
     return { status: "ok" };
   });
 }

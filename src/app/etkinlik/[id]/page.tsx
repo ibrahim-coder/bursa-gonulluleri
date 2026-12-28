@@ -5,7 +5,7 @@ import { cache } from "react";
 import { Quota } from "@/components/quota";
 import { FullNotice, RegistrationForm } from "@/components/registration-form";
 import { getDb } from "@/lib/db";
-import { getEvent, isRegistered } from "@/lib/events";
+import { getEvent, getWaitlistPosition, isRegistered } from "@/lib/events";
 import { formatLong, formatTime } from "@/lib/format";
 import { parseId } from "@/lib/params";
 import { getUser } from "@/lib/session";
@@ -26,6 +26,7 @@ export default async function EventPage({ params }: PageProps<"/etkinlik/[id]">)
   const { event, past } = await load((await params).id);
   const user = await getUser();
   const mine = user ? await isRegistered(await getDb(), event.id, user.id) : false;
+  const position = user ? await getWaitlistPosition(await getDb(), event.id, user.id) : 0;
   const full = event.registered >= event.capacity;
 
   return (
@@ -58,12 +59,13 @@ export default async function EventPage({ params }: PageProps<"/etkinlik/[id]">)
           ) : user?.role === "baskan" ? (
             <Link href={`/yonetim/${event.id}`} className="dugme">Etkinliği yönet</Link>
           ) : user ? (
-            <RegistrationForm eventId={event.id} registered={mine} full={full} />
-          ) : full ? (
-            <FullNotice />
+            <RegistrationForm eventId={event.id} registered={mine} full={full} position={position} />
           ) : (
             <div className="grid gap-3">
-              <Link href={`/uye-ol?sonra=/etkinlik/${event.id}`} className="dugme">Üye ol ve kaydol</Link>
+              {full && <FullNotice />}
+              <Link href={`/uye-ol?sonra=/etkinlik/${event.id}`} className="dugme">
+                {full ? "Üye ol" : "Üye ol ve kaydol"}
+              </Link>
               <Link href={`/giris?sonra=/etkinlik/${event.id}`} className="dugme-acik">Giriş yap</Link>
             </div>
           )}

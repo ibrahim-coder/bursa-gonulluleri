@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+/* Renkler Yeşil Türbe'nin çinilerinden: koyu turkuaz, sır beyazı, mercan kırmızısı. */
+@theme {
+  --color-sir: #f1f6f5;
+  --color-kagit: #ffffff;
+  --color-murekkep: #10292d;
+  --color-soluk: #4d6669;
+  --color-cizgi: #cbdad8;
+  --color-cini: #0a4a57;
+  --color-cini-koyu: #073843;
+  --color-turkuaz: #12857d;
+  --color-buz: #a9e0d6;
+  --color-mercan: #c23a2b;
+  --font-sans: var(--font-figtree), system-ui, sans-serif;
+  --font-baslik: var(--font-bricolage), var(--font-figtree), sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-padding-top: 1rem;
+  }
+  body {
+    background: var(--color-sir);
+    color: var(--color-murekkep);
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-baslik);
+    text-wrap: balance;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-turkuaz);
+    outline-offset: 2px;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .dugme {
+    @apply inline-flex min-h-11 items-center justify-center rounded-md bg-cini px-5 py-2.5 font-semibold text-white transition-colors hover:bg-cini-koyu disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .dugme-acik {
+    @apply inline-flex min-h-11 items-center justify-center rounded-md border border-cini/30 bg-kagit px-5 py-2.5 font-semibold text-cini transition-colors hover:border-cini disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .alan {
+    @apply w-full rounded-md border border-soluk/50 bg-kagit px-3 py-2.5 text-base text-murekkep;
+  }
+  .baglanti {
+    @apply font-semibold text-cini underline decoration-cini/30 underline-offset-4 hover:decoration-cini;
+  }
+}

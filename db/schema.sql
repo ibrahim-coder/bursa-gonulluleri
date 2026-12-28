@@ -35,5 +35,15 @@ CREATE TABLE IF NOT EXISTS registrations (
   UNIQUE (event_id, user_id)
 );
 
+-- Yedek liste. Sıra numarası bilerek tutulmaz: id sırasına göre COUNT ile
+-- hesaplanır. Satırlar etkinlik kilidi altında eklendiği için id geliş sırasıdır.
+CREATE TABLE IF NOT EXISTS waitlist (
+  id         SERIAL PRIMARY KEY,
+  event_id   INTEGER     NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  user_id    INTEGER     NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (event_id, user_id)
+);
+
 CREATE INDEX IF NOT EXISTS registrations_user_idx ON registrations (user_id);
 CREATE INDEX IF NOT EXISTS events_starts_at_idx ON events (starts_at);
